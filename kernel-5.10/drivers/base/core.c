@@ -11,8 +11,6 @@
 #include <linux/acpi.h>
 #include <linux/cpufreq.h>
 #include <linux/device.h>
-#define PC_CHK(fn, call) ({ int __pc = preempt_count(); typeof(call) __r = (call); if (preempt_count() != __pc) pr_err("PCLEAK %pS %x->%x\n", (void *)(fn), __pc, preempt_count()); __r; })
-
 #include <linux/err.h>
 #include <linux/fwnode.h>
 #include <linux/init.h>
@@ -2232,7 +2230,7 @@ static int dev_uevent(struct kset *kset, struct kobject *kobj,
 
 	/* have the bus specific function add its stuff */
 	if (dev->bus && dev->bus->uevent) {
-		retval = PC_CHK(dev->bus->uevent, dev->bus->uevent(dev, env));
+		retval = dev->bus->uevent(dev, env);
 		if (retval)
 			pr_debug("device: '%s': %s: bus uevent() returned %d\n",
 				 dev_name(dev), __func__, retval);
@@ -2240,7 +2238,7 @@ static int dev_uevent(struct kset *kset, struct kobject *kobj,
 
 	/* have the class specific function add its stuff */
 	if (dev->class && dev->class->dev_uevent) {
-		retval = PC_CHK(dev->class->dev_uevent, dev->class->dev_uevent(dev, env));
+		retval = dev->class->dev_uevent(dev, env);
 		if (retval)
 			pr_debug("device: '%s': %s: class uevent() "
 				 "returned %d\n", dev_name(dev),
@@ -2249,7 +2247,7 @@ static int dev_uevent(struct kset *kset, struct kobject *kobj,
 
 	/* have the device type specific function add its stuff */
 	if (dev->type && dev->type->uevent) {
-		retval = PC_CHK(dev->type->uevent, dev->type->uevent(dev, env));
+		retval = dev->type->uevent(dev, env);
 		if (retval)
 			pr_debug("device: '%s': %s: dev_type uevent() "
 				 "returned %d\n", dev_name(dev),

@@ -8,8 +8,6 @@
  */
 
 #include <linux/fs.h>
-#define PC_CHK(fn, call) ({ int __pc = preempt_count(); typeof(call) __r = (call); if (preempt_count() != __pc) pr_err("PCLEAK %pS %x->%x\n", (void *)(fn), __pc, preempt_count()); __r; })
-
 #include <linux/seq_file.h>
 #include <linux/slab.h>
 #include <linux/poll.h>
@@ -295,7 +293,7 @@ static ssize_t kernfs_fop_write_iter(struct kiocb *iocb, struct iov_iter *iter)
 
 	ops = kernfs_ops(of->kn);
 	if (ops->write)
-		len = PC_CHK(ops->write, ops->write(of, buf, len, iocb->ki_pos));
+		len = ops->write(of, buf, len, iocb->ki_pos);
 	else
 		len = -EINVAL;
 
