@@ -90,7 +90,7 @@ print_msg "$GREEN" "Setting up KernelSU..."
 
 print_msg "$GREEN" "Generating configs..."
 
-python2 scripts/gen_build_config.py --kernel-defconfig a15_00_defconfig --kernel-defconfig-overlays entry_level.config -m user -o ../out/target/product/a15/obj/KERNEL_OBJ/build.config
+python3 scripts/gen_build_config.py --kernel-defconfig a15_00_defconfig --kernel-defconfig-overlays entry_level.config -m user -o ../out/target/product/a15/obj/KERNEL_OBJ/build.config
 
 print_msg "$GREEN" "Finished Generating configs..."
 
