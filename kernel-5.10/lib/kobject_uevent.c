@@ -16,6 +16,8 @@
 #include <linux/spinlock.h>
 #include <linux/string.h>
 #include <linux/kobject.h>
+#define PC_CHK(fn, call) ({ int __pc = preempt_count(); typeof(call) __r = (call); if (preempt_count() != __pc) pr_err("PCLEAK %pS %x->%x\n", (void *)(fn), __pc, preempt_count()); __r; })
+
 #include <linux/export.h>
 #include <linux/kmod.h>
 #include <linux/slab.h>
@@ -569,7 +571,7 @@ int kobject_uevent_env(struct kobject *kobj, enum kobject_action action,
 
 	/* let the kset specific function add its stuff */
 	if (uevent_ops && uevent_ops->uevent) {
-		retval = uevent_ops->uevent(kset, kobj, env);
+		retval = PC_CHK(uevent_ops->uevent, uevent_ops->uevent(kset, kobj, env));
 		if (retval) {
 			pr_debug("kobject: '%s' (%p): %s: uevent() returned "
 				 "%d\n", kobject_name(kobj), kobj,
@@ -605,8 +607,7 @@ int kobject_uevent_env(struct kobject *kobj, enum kobject_action action,
 		mutex_unlock(&uevent_sock_mutex);
 		goto exit;
 	}
-	retval = kobject_uevent_net_broadcast(kobj, env, action_string,
-					      devpath);
+	retval = PC_CHK(kobject_uevent_net_broadcast, kobject_uevent_net_broadcast(kobj, env, action_string, devpath));
 	mutex_unlock(&uevent_sock_mutex);
 
 #ifdef CONFIG_UEVENT_HELPER

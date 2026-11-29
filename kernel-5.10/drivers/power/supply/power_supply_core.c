@@ -10,6 +10,8 @@
  */
 
 #include <linux/module.h>
+#define PC_CHK(fn, call) ({ int __pc = preempt_count(); typeof(call) __r = (call); if (preempt_count() != __pc) pr_err("PCLEAK %pS %x->%x\n", (void *)(fn), __pc, preempt_count()); __r; })
+
 #include <linux/types.h>
 #include <linux/init.h>
 #include <linux/slab.h>
@@ -962,7 +964,7 @@ int power_supply_get_property(struct power_supply *psy,
 		return -ENODEV;
 	}
 
-	return psy->desc->get_property(psy, psp, val);
+	return PC_CHK(psy->desc->get_property, psy->desc->get_property(psy, psp, val));
 }
 EXPORT_SYMBOL_GPL(power_supply_get_property);
 
