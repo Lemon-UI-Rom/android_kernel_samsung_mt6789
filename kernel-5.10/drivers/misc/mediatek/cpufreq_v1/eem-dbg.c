@@ -22,7 +22,6 @@
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
 #include <linux/cpufreq.h>
-#include <linux/string.h>
 #include <linux/uaccess.h>
 #include <linux/delay.h>
 #include "mtk_cpu_dbg.h"
@@ -35,8 +34,6 @@ int ipi_ackdata;
 static struct eemsn_log *eemsn_log;
 uint32_t eem_log_size;
 static int eem_log_en;
-static int eem_last_offset[NR_EEMSN_DET];
-static unsigned int eem_last_offset_ipi_ret[NR_EEMSN_DET];
 
 
 void __iomem *eem_csram_base;
@@ -73,9 +70,8 @@ static ssize_t eem_debug_proc_write(struct file *file,
 	int ret;
 	int disable = 0;
 	char *buf = (char *) __get_free_page(GFP_USER);
-	char *p = NULL;
 	struct eemsn_ipi_data eem_data;
-	unsigned int bank_id = 0;
+	int bank_id = 0;
 	char *cmd_str = NULL;
 
 	if (!buf)
@@ -88,29 +84,31 @@ static ssize_t eem_debug_proc_write(struct file *file,
 		goto out;
 
 	buf[count] = '\0';
-	p = buf;
-	ret = -EINVAL;
 
-	cmd_str = strsep(&p, " ");
-	if (cmd_str == NULL || p == NULL)
-		goto out;
+	cmd_str = strsep(&buf, " ");
+	if (cmd_str == NULL)
+		return -EINVAL;
 
-	if (kstrtouint(cmd_str, 10, &bank_id) || bank_id >= NR_EEMSN_DET)
-		goto out;
+	if (!kstrtoint(cmd_str, 10, &bank_id))
+		if (bank_id >= NR_EEMSN_DET)
+			goto out;
 
-	p = skip_spaces(p);
-	if (!kstrtoint(p, 10, &disable)) {
+	if (buf == NULL)
+		return -EINVAL;
+
+	if (!kstrtoint(buf, 10, &disable)) {
+		ret = 0;
 		if ((disable < 0) || (disable > 1))
 			goto out;
 
-		ret = 0;
 		memset(&eem_data, 0, sizeof(struct eemsn_ipi_data));
 		eem_data.u.data.arg[0] = bank_id;
 		eem_data.u.data.arg[1] = disable;
 		eem_to_up(IPI_EEMSN_DEBUG_PROC_WRITE, &eem_data);
 
-	}
-	pr_debug("eem_debug bank_id:%u, eem disable:%d\n", bank_id, disable);
+	} else
+		ret = -EINVAL;
+	pr_debug("eem_debug bank_id:%d, eem disable:%d\n", bank_id, disable);
 out:
 
 	free_page((unsigned long)buf);
@@ -134,7 +132,6 @@ static ssize_t eem_setclamp_proc_write(struct file *file,
 {
 	int ret;
 	char *buf = (char *) __get_free_page(GFP_USER);
-	char *p = NULL;
 	int volt_clamp = 0;
 	unsigned int  bank_id = 0;
 	char *cmd_str = NULL;
@@ -149,29 +146,31 @@ static ssize_t eem_setclamp_proc_write(struct file *file,
 	if (copy_from_user(buf, buffer, count))
 		goto out;
 	buf[count] = '\0';
-	p = buf;
-	ret = -EINVAL;
 
-	cmd_str = strsep(&p, " ");
-	if (cmd_str == NULL || p == NULL)
-		goto out;
+	cmd_str = strsep(&buf, " ");
+	if (cmd_str == NULL)
+		return -EINVAL;
 
-	if (kstrtouint(cmd_str, 10, &bank_id) || bank_id >= NR_EEMSN_DET)
-		goto out;
+	if (!kstrtoint(cmd_str, 10, &bank_id))
+		if (bank_id >= NR_EEMSN_DET)
+			goto out;
 
-	p = skip_spaces(p);
-	if (!kstrtoint(p, 10, &volt_clamp)) {
+	if (buf == NULL)
+		return -EINVAL;
+
+	if (!kstrtoint(buf, 10, &volt_clamp)) {
+		ret = 0;
 		if ((volt_clamp < -30) || (volt_clamp > 30))
 			goto out;
 
-		ret = 0;
 		memset(&eem_data, 0, sizeof(struct eemsn_ipi_data));
 		eem_data.u.data.arg[0] = bank_id;
-		eem_data.u.data.arg[1] = (unsigned int)volt_clamp;
+		eem_data.u.data.arg[1] = volt_clamp;
 		eem_to_up(IPI_EEMSN_SETCLAMP_PROC_WRITE, &eem_data);
 
-		pr_debug("set volt_clamp %d\n", volt_clamp);
+		pr_debug("set volt_offset %d\n", volt_clamp);
 	} else {
+		ret = -EINVAL;
 		pr_debug("bad argument_1!! argument should be \"0\"\n");
 	}
 out:
@@ -393,17 +392,6 @@ static int eem_pull_data_proc_show(struct seq_file *m, void *v)
 
 static int eem_offset_proc_show(struct seq_file *m, void *v)
 {
-	unsigned int bank_id = 0;
-
-	for (bank_id = 0; bank_id < NR_EEMSN_DET; bank_id++) {
-		int hw_offset = eemsn_log ?
-			(int)eemsn_log->det_log[bank_id].volt_offset : 0;
-
-		seq_printf(m, "bank %u: req_offset=%d hw_offset=%d ipi_ret=%u\n",
-			bank_id, eem_last_offset[bank_id], hw_offset,
-			eem_last_offset_ipi_ret[bank_id]);
-	}
-
 	return 0;
 }
 
@@ -412,7 +400,6 @@ static ssize_t eem_offset_proc_write(struct file *file,
 {
 	int ret;
 	char *buf = (char *) __get_free_page(GFP_USER);
-	char *p = NULL;
 	int offset = 0;
 	unsigned int ipi_ret = 0, bank_id = 0;
 	char *cmd_str = NULL;
@@ -427,32 +414,32 @@ static ssize_t eem_offset_proc_write(struct file *file,
 	if (copy_from_user(buf, buffer, count))
 		goto out;
 	buf[count] = '\0';
-	p = buf;
-	ret = -EINVAL;
 
-	cmd_str = strsep(&p, " ");
-	if (cmd_str == NULL || p == NULL)
-		goto out;
+	cmd_str = strsep(&buf, " ");
+	if (cmd_str == NULL)
+		return -EINVAL;
 
-	if (kstrtouint(cmd_str, 10, &bank_id) || bank_id >= NR_EEMSN_DET)
-		goto out;
+	if (!kstrtoint(cmd_str, 10, &bank_id))
+		if (bank_id >= NR_EEMSN_DET)
+			goto out;
 
-	p = skip_spaces(p);
-	if (!kstrtoint(p, 10, &offset)) {
+	if (buf == NULL)
+		return -EINVAL;
+
+	if (!kstrtoint(buf, 10, &offset)) {
+		ret = 0;
 		if ((offset < -30) || (offset > 30))
 			goto out;
 
-		ret = 0;
 		memset(&eem_data, 0, sizeof(struct eemsn_ipi_data));
 		eem_data.u.data.arg[0] = bank_id;
-		eem_data.u.data.arg[1] = (unsigned int)offset;
+		eem_data.u.data.arg[1] = offset;
 		ipi_ret = eem_to_up(IPI_EEMSN_OFFSET_PROC_WRITE, &eem_data);
-		eem_last_offset[bank_id] = offset;
-		eem_last_offset_ipi_ret[bank_id] = ipi_ret;
+		/* to show in eem_offset_proc_show */
 
-		pr_info("eem_offset bank=%u offset=%d ipi_ret=%u\n",
-			bank_id, offset, ipi_ret);
+		pr_debug("set volt_offset %d\n", offset);
 	} else {
+		ret = -EINVAL;
 		pr_debug("bad argument_1!! argument should be \"0\"\n");
 	}
 out:
@@ -572,3 +559,4 @@ int mtk_eem_init(struct platform_device *pdev)
 MODULE_DESCRIPTION("MTK CPU DVFS Platform Driver v0.1.1");
 MODULE_AUTHOR("Chienwei Chang <chiewei.chang@mediatek.com>");
 MODULE_LICENSE("GPL v2");
+
