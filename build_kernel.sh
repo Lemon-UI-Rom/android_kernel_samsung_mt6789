@@ -27,6 +27,7 @@ print_runtime() {
 }
 
 config_start_time=$(date +%s)
+REPO_ROOT="$(cd "$(dirname "$0")" && pwd)"
 
 # Script header
 print_msg "$GREEN" "\n - Build script for Samsung kernel image - "
@@ -112,7 +113,26 @@ export BUILD_CONFIG="../out/target/product/a15/obj/KERNEL_OBJ/build.config"
 print_msg "$GREEN" "Building Kernel..."
 
 cd ../kernel
-./build/build.sh
+if command -v ccache >/dev/null 2>&1; then
+    CCACHE_BIN="$(command -v ccache)"
+    export CCACHE_DIR="${CCACHE_DIR:-$HOME/.cache/ccache}"
+    export CCACHE_BASEDIR="${CCACHE_BASEDIR:-$REPO_ROOT}"
+    export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-4G}"
+    export CCACHE_COMPRESS="${CCACHE_COMPRESS:-1}"
+    export CCACHE_COMPRESSLEVEL="${CCACHE_COMPRESSLEVEL:-6}"
+    export CCACHE_NOHASHDIR=1
+    export CCACHE_COMPILERCHECK="${CCACHE_COMPILERCHECK:-content}"
+    export CCACHE_SLOPPINESS="${CCACHE_SLOPPINESS:-pch_defines,time_macros,file_macro,include_file_mtime,include_file_ctime}"
+    mkdir -p "$CCACHE_DIR"
+    "$CCACHE_BIN" -M "$CCACHE_MAXSIZE" >/dev/null
+    "$CCACHE_BIN" -z >/dev/null
+    ./build/build.sh "CC=${CCACHE_BIN} clang" "HOSTCC=${CCACHE_BIN} clang"
+    build_rc=$?
+    "$CCACHE_BIN" -s
+else
+    ./build/build.sh
+    build_rc=$?
+fi
 
 build_end_time=$(date +%s)
 
@@ -122,3 +142,4 @@ echo " "
 
 print_runtime "Config runtime" config_start_time config_end_time
 print_runtime "Build runtime" build_start_time build_end_time
+exit "$build_rc"

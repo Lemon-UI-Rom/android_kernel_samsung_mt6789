@@ -28,6 +28,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      actions: write
 
     steps:
       - name: Checkout Repository
@@ -46,6 +49,34 @@ jobs:
           large-packages: true
           swap-storage: true
 
+      - name: Prepare cache keys
+        id: cache_keys
+        run: |
+          TOOLCHAIN_URL="${{ github.event.inputs.TOOLCHAIN_URL }}"
+          TOOLCHAIN_FILE="$(basename "${TOOLCHAIN_URL%%\?*}")"
+          TOOLCHAIN_HASH="$(printf '%s' "$TOOLCHAIN_URL" | sha256sum | cut -c1-16)"
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+          echo "TOOLCHAIN_CACHE_DIR=$HOME/.cache/toolchain" >> "$GITHUB_ENV"
+          echo "toolchain_file=$TOOLCHAIN_FILE" >> "$GITHUB_OUTPUT"
+          echo "toolchain_key=toolchain-${TOOLCHAIN_HASH}" >> "$GITHUB_OUTPUT"
+          echo "ccache_key=ccache-${{ runner.os }}-${TOOLCHAIN_HASH}-${{ github.run_id }}" >> "$GITHUB_OUTPUT"
+          echo "ccache_restore_key=ccache-${{ runner.os }}-${TOOLCHAIN_HASH}-" >> "$GITHUB_OUTPUT"
+
+      - name: Restore toolchain cache
+        id: toolchain_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.TOOLCHAIN_CACHE_DIR }}
+          key: ${{ steps.cache_keys.outputs.toolchain_key }}
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.cache_keys.outputs.ccache_key }}
+          restore-keys: |
+            ${{ steps.cache_keys.outputs.ccache_restore_key }}
+
       - name: Install Build Dependencies
         run: |
           sudo apt-get update
@@ -57,10 +88,20 @@ jobs:
 
       - name: Download and Extract Toolchain
         run: |
-          curl -LO "${{ github.event.inputs.TOOLCHAIN_URL }}"
-          FILE_NAME=$(basename "${{ github.event.inputs.TOOLCHAIN_URL }}")
-          tar -xf "$FILE_NAME"
-          rm "$FILE_NAME"
+          mkdir -p "$TOOLCHAIN_CACHE_DIR"
+          ARCHIVE_PATH="$TOOLCHAIN_CACHE_DIR/${{ steps.cache_keys.outputs.toolchain_file }}"
+          if [ ! -f "$ARCHIVE_PATH" ]; then
+            curl -fL -o "${ARCHIVE_PATH}.tmp" "${{ github.event.inputs.TOOLCHAIN_URL }}"
+            mv "${ARCHIVE_PATH}.tmp" "$ARCHIVE_PATH"
+          fi
+          tar -xf "$ARCHIVE_PATH"
+
+      - name: Save toolchain cache
+        if: steps.toolchain_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.TOOLCHAIN_CACHE_DIR }}
+          key: ${{ steps.cache_keys.outputs.toolchain_key }}
 
       - name: Set Scripts Executable
         run: |
@@ -90,6 +131,30 @@ jobs:
             exit 1
           fi
           echo "final_tar_name=$FINAL_TAR" >> $GITHUB_OUTPUT
+
+      - name: Save ccache
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.cache_keys.outputs.ccache_key }}
+
+      - name: Delete old caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          REPO="${{ github.repository }}"
+          CURRENT_CCACHE_KEY="${{ steps.cache_keys.outputs.ccache_key }}"
+          CURRENT_TOOLCHAIN_KEY="${{ steps.cache_keys.outputs.toolchain_key }}"
+          gh cache list --repo "$REPO" --limit 100 --json id,key | \
+            jq -r --arg ck "$CURRENT_CCACHE_KEY" --arg tk "$CURRENT_TOOLCHAIN_KEY" '
+              .[] | select(
+                ((.key | startswith("ccache-")) and .key != $ck) or
+                ((.key | startswith("toolchain-")) and .key != $tk)
+              ) | .id
+            ' | while read -r cache_id; do
+              [ -n "$cache_id" ] || continue
+              gh cache delete "$cache_id" --repo "$REPO" || true
+            done
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
