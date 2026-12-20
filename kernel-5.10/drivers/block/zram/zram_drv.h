@@ -19,6 +19,8 @@
 #include <linux/zsmalloc.h>
 #include <linux/crypto.h>
 #include <linux/mm.h>
+#include <linux/rbtree.h>
+#include <linux/spinlock.h>
 
 #include "zcomp.h"
 
@@ -42,6 +44,8 @@
  */
 #define ZRAM_FLAG_SHIFT 24
 
+#define ZRAM_COMP_PRIORITY_MASK	0x3
+
 /* Flags for zram pages (table[page_no].flags) */
 enum zram_pageflags {
 	/* zram slot is locked */
@@ -56,11 +60,36 @@ enum zram_pageflags {
 	ZRAM_PPR,
 	ZRAM_UNDER_PPR,
 	ZRAM_LRU,
+	ZRAM_RECOMP_AGED, /* survived one periodic recompression pass */
+	ZRAM_INCOMPRESSIBLE, /* none of the algorithms could compress it */
+	ZRAM_COMP_PRIORITY_BIT1, /* First bit of comp priority index */
+	ZRAM_COMP_PRIORITY_BIT2, /* Second bit of comp priority index */
 
 	__NR_ZRAM_PAGEFLAGS,
 };
 
 /*-- Data structures */
+
+/*
+ * Object shared by every slot that holds the same page content. With
+ * deduplication enabled table.handle points at one of these instead of
+ * holding the zsmalloc handle. All fields except refcount are immutable
+ * once the entry is visible; refcount is protected by the hash bucket lock
+ * for hashed entries, an unhashed entry always has exactly one owner.
+ */
+struct zram_entry {
+	struct rb_node rb_node;
+	unsigned long handle;
+	u32 checksum;
+	u32 len;
+	u32 refcount;
+	u8 prio;
+};
+
+struct zram_hash {
+	spinlock_t lock;
+	struct rb_root rb_root;
+};
 
 /* Allocated for each disk page */
 struct zram_table_entry {
@@ -91,6 +120,10 @@ struct zram_stats {
 	atomic_long_t max_used_pages;	/* no. of maximum pages stored */
 	atomic64_t writestall;		/* no. of write slow paths */
 	atomic64_t miss_free;		/* no. of missed free */
+#ifdef CONFIG_ZRAM_DEDUP
+	atomic64_t dup_data_size;	/* compressed bytes saved by sharing */
+	atomic64_t meta_data_size;	/* bytes used by zram_entry objects */
+#endif
 #ifdef	CONFIG_ZRAM_WRITEBACK
 	atomic64_t bd_count;		/* no. of pages in backing device */
 	atomic64_t bd_reads;		/* no. of reads from backing device */
@@ -157,10 +190,26 @@ struct zram_writeback_buffer {
 };
 #endif
 
+#ifdef CONFIG_ZRAM_MULTI_COMP
+#define ZRAM_PRIMARY_COMP	0U
+#define ZRAM_SECONDARY_COMP	1U
+#define ZRAM_MAX_COMPS	4U
+#else
+#define ZRAM_PRIMARY_COMP	0U
+#define ZRAM_SECONDARY_COMP	0U
+#define ZRAM_MAX_COMPS	1U
+#endif
+
 struct zram {
 	struct zram_table_entry *table;
 	struct zs_pool *mem_pool;
 	struct zcomp *comp;
+#ifdef CONFIG_ZRAM_MULTI_COMP
+	struct zcomp *recomps[ZRAM_MAX_COMPS];
+	char recomp_algs[ZRAM_MAX_COMPS][CRYPTO_MAX_ALG_NAME];
+	s8 num_active_comps;
+	struct delayed_work recomp_work;
+#endif
 	struct gendisk *disk;
 	/* Prevent concurrent execution of device init */
 	struct rw_semaphore init_lock;
@@ -181,6 +230,13 @@ struct zram {
 	 */
 	bool claim; /* Protected by bdev->bd_mutex */
 	struct file *backing_dev;
+#ifdef CONFIG_ZRAM_DEDUP
+	struct zram_hash *hash;
+	size_t hash_size;
+	struct kmem_cache *entry_cache;
+	bool use_dedup;		/* user setting, only changeable before disksize */
+	bool dedup_active;	/* table.handle holds struct zram_entry */
+#endif
 #ifdef CONFIG_ZRAM_WRITEBACK
 	spinlock_t wb_limit_lock;
 	bool wb_limit_enable;
@@ -210,4 +266,15 @@ struct zram {
 	struct zram_writeback_buffer *buf;
 #endif
 };
+
+static inline struct zcomp *zram_get_comp(struct zram *zram, u32 prio)
+{
+#ifdef CONFIG_ZRAM_MULTI_COMP
+	if (prio != ZRAM_PRIMARY_COMP)
+		return zram->recomps[prio];
+#endif
+	return zram->comp;
+}
+
+#include "zram_dedup.h"
 #endif
