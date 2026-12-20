@@ -75,6 +75,8 @@ This project includes file/s from https://android.googlesource.com/platform/exte
 
 This project includes patch from https://github.com/fatalcoder524.
 
+This project includes backports from https://github.com/clangsdorff/langsdorffkernel, licensed under the GPL-2.0.
+
 **Donate to the original developer (poqdavid):**
 <br/>**BTC Legacy:** 1Q2JQG3iCLZPT2iJfDLow1oQVGKmxheoAh
 <br/>**BTC Segwit:** bc1q8gurls0wjkfe43ygmrqmu2pzmyjetnrvgws9sr

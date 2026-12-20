@@ -1196,6 +1196,8 @@ config ARCH_SPLIT_ARG64
 
 source "kernel/gcov/Kconfig"
 
+source "kernel/pgo/Kconfig"
+
 source "scripts/gcc-plugins/Kconfig"
 
 endmenu
