@@ -6387,6 +6387,7 @@ static int mt6359_parse_dt(struct mt6359_priv *priv)
 		for (i = MUX_MIC_TYPE_0; i <= MUX_MIC_TYPE_2; ++i)
 			priv->mux_select[i] = mic_type_mux[i];
 	}
+	of_node_put(np);
 
 	ret = of_property_read_bool(dev->of_node, "vow_dmic_lp");
 	if (ret) {
