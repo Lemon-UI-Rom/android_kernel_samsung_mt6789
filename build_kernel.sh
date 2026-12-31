@@ -67,14 +67,7 @@ print_msg "$GREEN" "Modifying configs..."
 
 # Kernel optimizations
 ./kernel-5.10/scripts/config --file kernel-5.10/arch/arm64/configs/a15_00_defconfig \
---set-val TMPFS_XATTR y \
---set-val IP_NF_TARGET_TTL y \
---set-val TCP_CONG_ADVANCED y \
---set-val TCP_CONG_BBR y \
---set-val NET_SCH_FQ y \
---set-val TCP_CONG_BIC y \
---set-val DEFAULT_BBR y \
---set-str DEFAULT_TCP_CONG "bbr" \
+--set-val LOCALVERSION LemonUI
 
 print_msg "$GREEN" "Modified configs ..."
 
